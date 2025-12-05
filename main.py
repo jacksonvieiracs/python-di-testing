@@ -1,5 +1,7 @@
-from typing import Callable, Protocol, Any
-from dataclasses import dataclass
+from typing import Protocol, Any
+import inspect
+
+from .container import Container, ServiceScope
 
 
 class Output(Protocol):
@@ -7,34 +9,26 @@ class Output(Protocol):
 
 
 class Node(Protocol):
-    output: Output
-
-    def execute(self) -> None: ...
-
-
-class Container:
-    def __init__(self) -> None:
-        self.providers: dict[Any, Callable[[], Any]] = {}
-
-    def register(self, key: Any, factory: Callable[[], Any]):
-        self.providers[key] = factory
-
-    def resolve(self, key: Any) -> Any:
-        p = self.providers[key]
-        return p()
+    def execute(self, *args, **kwargs) -> None: ...
 
 
 class Orchestrator:
     def __init__(self, container: Container) -> None:
         self.container = container
 
-    def inject(self, node: Node) -> None:
-        if hasattr(node, "output"):
-            node.output = self.container.resolve(Output)
+    def inject(self, node: Node) -> Any:
+        fsignature = inspect.signature(node.execute)
+        args = []
+
+        if "output" in fsignature.parameters:
+            output = self.container.resolve(Output)
+            args.append(output)
+
+        return args
 
     def run(self, begin: Node) -> None:
-        self.inject(begin)
-        begin.execute()
+        args = self.inject(begin)
+        begin.execute(*args)
 
 
 class CliOutput:
@@ -43,19 +37,15 @@ class CliOutput:
 
 
 class SendMessageNode:
-    def __init__(self) -> None:
-        self.output: Output = None  # to be injected
-
-    def execute(self) -> None:
-        self.output.send_text("Hello from SendMessageNode!")
+    def execute(self, output: Output) -> None:
+        output.send_text("Hello from SendMessageNode!")
 
 
 if __name__ == "__main__":
     container = Container()
-    container.register(Output, lambda: CliOutput())
+    container.register(Output, lambda: CliOutput(), scope=ServiceScope.SINGLETON)
 
     orchestrator = Orchestrator(container)
-
     start_node = SendMessageNode()
 
     orchestrator.run(begin=start_node)
